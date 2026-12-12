@@ -1,0 +1,51 @@
+name: Build and deploy Trace
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Package the static application
+        run: |
+          mkdir site
+          cp index.html style.css projects.js catalog.js impact.js app.js site/
+          for script in site/*.js; do node --check "$script"; done
+      - name: Smoke test the packaged board in Chrome
+        run: |
+          python3 -m http.server 8000 --bind 127.0.0.1 --directory site &
+          server=$!
+          trap 'kill "$server"' EXIT
+          curl --retry 10 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8000/ -o /dev/null
+          google-chrome --headless --disable-gpu --dump-dom http://127.0.0.1:8000/ > "$RUNNER_TEMP/trace-dom.html"
+          grep -F 'data-id="SYS-014"' "$RUNNER_TEMP/trace-dom.html"
+      - uses: actions/upload-pages-artifact@v4
+        if: github.ref == 'refs/heads/main'
+        with:
+          path: site
+
+  deploy:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: trace-pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Publish the verified build
+        id: deployment
+        uses: actions/deploy-pages@v4
